@@ -1,0 +1,15 @@
+From: security@paypal-support-verify.com
+To: user@example.com
+Subject: Action Required: Your account is restricted
+Date: Wed, 20 Mar 2026 12:10:00 +0000
+Content-Type: text/html; charset="utf-8"
+
+<html>
+<body>
+<p>Dear user,</p>
+<p>We noticed unusual activity on your account. Please log in immediately to verify your identity:</p>
+<p><a href="http://192.168.1.100/login">Verify Account Now</a></p>
+<br>
+<p>Thank you.</p>
+</body>
+</html>

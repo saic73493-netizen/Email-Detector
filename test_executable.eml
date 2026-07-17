@@ -1,0 +1,24 @@
+From: invoice@billing-update.com
+To: user@example.com
+Subject: URGENT: Overdue Invoice #99812
+Date: Wed, 20 Mar 2026 12:05:00 +0000
+Content-Type: multipart/mixed; boundary="boundary-123"
+
+--boundary-123
+Content-Type: text/plain; charset="utf-8"
+
+Dear Customer,
+
+Your account will be suspended if invoice #99812 is not paid today.
+Please review the attached invoice details.
+
+Regards,
+Billing Dept
+--boundary-123
+Content-Type: application/x-msdownload; name="invoice_details.exe"
+Content-Disposition: attachment; filename="invoice_details.exe"
+Content-Transfer-Encoding: base64
+
+TVqQAAMAAAAEAAAA//8AALgAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAA=
+--boundary-123--

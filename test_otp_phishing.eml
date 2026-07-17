@@ -1,0 +1,16 @@
+From: security@fakebank.com
+To: user@example.com
+Subject: Action Required: Your Bank Transaction Verification Code
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+
+Dear Customer,
+
+Please use the following OTP to authorize your recent transaction of $500.00: 
+OTP: 583921
+
+If you did not request this, please verify your account immediately at:
+http://verification-fakebank-update.com/login
+
+Regards,
+Bank Security Team

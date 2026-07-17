@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FinShield AI — Live Email Monitor</title>
+    <meta name="description" content="AI-powered local phishing detector — reads emails directly from macOS Mail.">
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        /* ── Design Tokens ─────────────────────────────────────────────────── */
+        :root {
+            --bg:           #080e1a;
+            --bg2:          #0d1626;
+            --surface:      rgba(18, 28, 48, 0.85);
+            --surface2:     rgba(25, 38, 65, 0.9);
+            --border:       rgba(255,255,255,0.06);
+            --border2:      rgba(255,255,255,0.12);
+            --text:         #e8f0fe;
+            --muted:        #6b7fa3;
+            --accent:       #3b82f6;
+            --accent-glow:  rgba(59,130,246,0.35);
+
+            /* Threat colors */
+            --secure:       #10b981;
+            --secure-bg:    rgba(16,185,129,0.08);
+            --secure-glow:  rgba(16,185,129,0.25);
+
+            --suspicious:   #f59e0b;
+            --suspicious-bg:rgba(245,158,11,0.08);
+
+            --phishing:     #f97316;
+            --phishing-bg:  rgba(249,115,22,0.08);
+
+            --critical:     #ef4444;
+            --critical-bg:  rgba(239,68,68,0.08);
+            --critical-glow:rgba(239,68,68,0.3);
+
+            --font: 'Outfit', sans-serif;
+        }
+
+        /* ── Reset & Base ──────────────────────────────────────────────────── */
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        html, body { height: 100%; }
+        body {
+            font-family: var(--font);
+            background: var(--bg);
+            background-image:
+                radial-gradient(ellipse at 10% 0%, rgba(59,130,246,0.12) 0, transparent 55%),
+                radial-gradient(ellipse at 90% 100%, rgba(139,92,246,0.10) 0, transparent 55%);
+            color: var(--text);
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        /* ── Top Bar ───────────────────────────────────────────────────────── */
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0.9rem 1.8rem;
+            background: rgba(10,18,35,0.95);
+            border-bottom: 1px solid var(--border2);
+            backdrop-filter: blur(20px);
+            flex-shrink: 0;
+            z-index: 100;
+        }
+        .logo {
+            display: flex; align-items: center; gap: 0.75rem;
+        }
+        .logo-icon {
+            width: 36px; height: 36px;
+            background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+            border-radius: 10px;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 1.1rem;
+            box-shadow: 0 0 18px rgba(59,130,246,0.4);
+        }
+        .logo-text {
+            font-size: 1.2rem; font-weight: 700;
+            background: linear-gradient(135deg, #fff, #94a3b8);
+            -webkit-background-clip: text; background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        .logo-sub {
+            font-size: 0.75rem; color: var(--muted); margin-top: -3px; display: block;
+        }
+
+        .topbar-actions { display: flex; align-items: center; gap: 0.75rem; }
+
+        .connection-dot {
+            width: 8px; height: 8px; border-radius: 50%;
+            background: #374151;
+            transition: background 0.4s ease;
+            box-shadow: 0 0 0 0 transparent;
+        }
+        .connection-dot.connected {
+            background: var(--secure);
+            animation: pulse-green 2s infinite;
+        }
+        .connection-dot.error { background: var(--critical); }
+
+        @keyframes pulse-green {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(16,185,129,0.5); }
+            50% { box-shadow: 0 0 0 5px rgba(16,185,129,0); }
+        }
+
+        .status-pill {
+            font-size: 0.8rem; padding: 0.3rem 0.8rem;
+            border-radius: 20px; border: 1px solid var(--border2);
+            background: var(--surface); color: var(--muted);
+            display: flex; align-items: center; gap: 0.4rem;
+        }
+
+        .btn {
+            padding: 0.45rem 1rem; border-radius: 8px; border: none;
+            font-family: var(--font); font-size: 0.85rem; font-weight: 600;
+            cursor: pointer; transition: all 0.2s ease;
+            display: flex; align-items: center; gap: 0.4rem;
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, #3b82f6, #2563eb);
+            color: #fff; box-shadow: 0 4px 12px rgba(59,130,246,0.3);
+        }
+        .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(59,130,246,0.45); }
+        .btn-danger { background: rgba(239,68,68,0.15); color: var(--critical); border: 1px solid rgba(239,68,68,0.3); }
+        .btn-danger:hover { background: rgba(239,68,68,0.25); }
+        .btn-ghost { background: var(--surface); color: var(--muted); border: 1px solid var(--border2); }
+        .btn-ghost:hover { color: var(--text); border-color: var(--accent); }
+
+        /* ── Main Layout ───────────────────────────────────────────────────── */
+        .main {
+            display: flex;
+            flex: 1;
+            overflow: hidden;
+        }
+
+        /* ── Left Sidebar — Inbox List ─────────────────────────────────────── */
+        .sidebar {
+            width: 380px; min-width: 300px;
+            background: var(--bg2);
+            border-right: 1px solid var(--border);
+            display: flex; flex-direction: column;
+            overflow: hidden;
+        }
+        .sidebar-header {
+            padding: 1rem 1.2rem;
+            border-bottom: 1px solid var(--border);
+            display: flex; align-items: center; justify-content: space-between;
+        }
+        .sidebar-title { font-size: 0.85rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+        .badge-count {
+            background: var(--accent); color: #fff;
+            font-size: 0.7rem; font-weight: 700;
+            padding: 2px 7px; border-radius: 10px;
+            min-width: 20px; text-align: center;
+        }
+
+        .inbox-list {
+            flex: 1; overflow-y: auto;
+            padding: 0.5rem 0;
+        }
+        .inbox-list::-webkit-scrollbar { width: 4px; }
+        .inbox-list::-webkit-scrollbar-track { background: transparent; }
+        .inbox-list::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
+
+        .email-row {
+            padding: 0.9rem 1.2rem;
+            border-left: 3px solid transparent;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            border-bottom: 1px solid var(--border);
+            position: relative;
+            animation: slideIn 0.4s ease-out;
+        }
+        .email-row:hover { background: rgba(255,255,255,0.03); }
+        .email-row.selected { background: rgba(59,130,246,0.07); border-left-color: var(--accent); }
+
+        .email-row.status-secure   { border-left-color: var(--secure);    background: var(--secure-bg); }
+        .email-row.status-suspicious { border-left-color: var(--suspicious); background: var(--suspicious-bg); }
+        .email-row.status-phishing { border-left-color: var(--phishing);   background: var(--phishing-bg); }
+        .email-row.status-critical { border-left-color: var(--critical);   background: var(--critical-bg);
+            box-shadow: inset 3px 0 12px rgba(239,68,68,0.2); }
+
+        .email-row-header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+        .email-sender { font-size: 0.9rem; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 200px; }
+        .email-time { font-size: 0.72rem; color: var(--muted); flex-shrink: 0; }
+        .email-subject { font-size: 0.82rem; color: var(--muted); margin-top: 0.25rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+        .threat-dot {
+            display: inline-block;
+            width: 9px; height: 9px; border-radius: 50%;
+            margin-right: 0.4rem; flex-shrink: 0;
+        }
+        .dot-secure     { background: var(--secure); box-shadow: 0 0 6px var(--secure-glow); }
+        .dot-suspicious { background: var(--suspicious); }
+        .dot-phishing   { background: var(--phishing); }
+        .dot-critical   { background: var(--critical); box-shadow: 0 0 8px var(--critical-glow); animation: flicker 1.5s infinite; }
+
+        @keyframes flicker {
+            0%, 100% { opacity: 1; } 50% { opacity: 0.5; }
+        }
+
+        .empty-state {
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            height: 100%; gap: 1rem; padding: 2rem; text-align: center;
+            color: var(--muted);
+        }
+        .empty-icon { font-size: 3rem; opacity: 0.4; }
+        .empty-text { font-size: 0.9rem; line-height: 1.5; }
+
+        /* ── Right Panel — Detail View ─────────────────────────────────────── */
+        .detail-panel {
+            flex: 1; overflow-y: auto;
+            padding: 1.5rem 2rem;
+            display: flex; flex-direction: column; gap: 1.5rem;
+        }
+        .detail-panel::-webkit-scrollbar { width: 5px; }
+        .detail-panel::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
+
+        .no-selection {
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            height: 100%; gap: 1rem; color: var(--muted); text-align: center;
+        }
+        .no-selection-icon { font-size: 4rem; opacity: 0.15; }
+
+        /* Status Banner */
+        .status-banner {
+            border-radius: 16px; padding: 1.5rem 2rem;
+            display: flex; align-items: center; gap: 1.5rem;
+            border: 1px solid transparent;
+            animation: fadeInUp 0.4s ease-out;
+        }
+        .status-banner.banner-secure     { background: var(--secure-bg);    border-color: rgba(16,185,129,0.25);  }
+        .status-banner.banner-suspicious { background: var(--suspicious-bg); border-color: rgba(245,158,11,0.25);  }
+        .status-banner.banner-phishing   { background: var(--phishing-bg);   border-color: rgba(249,115,22,0.25);  }
+        .status-banner.banner-critical   { background: var(--critical-bg);   border-color: rgba(239,68,68,0.4);
+            box-shadow: 0 0 40px rgba(239,68,68,0.12); }
+
+        .status-icon { font-size: 2.5rem; }
+        .status-badge-large {
+            display: inline-block;
+            padding: 0.35rem 1.2rem; border-radius: 30px;
+            font-weight: 700; font-size: 1rem; letter-spacing: 0.05em;
+            text-transform: uppercase;
+        }
+        .badge-secure     { color: var(--secure);    background: rgba(16,185,129,0.15);  border: 1px solid var(--secure);    }
+        .badge-suspicious { color: var(--suspicious); background: rgba(245,158,11,0.15);  border: 1px solid var(--suspicious); }
+        .badge-phishing   { color: var(--phishing);   background: rgba(249,115,22,0.15);  border: 1px solid var(--phishing);   }
+        .badge-critical   { color: var(--critical);   background: rgba(239,68,68,0.15);   border: 1px solid var(--critical);
+            box-shadow: 0 0 15px rgba(239,68,68,0.3); animation: pulse-red 1.5s infinite; }
+
+        @keyframes pulse-red {
+            0%, 100% { box-shadow: 0 0 8px rgba(239,68,68,0.3); }
+            50% { box-shadow: 0 0 20px rgba(239,68,68,0.6); }
+        }
+
+        /* Cards */
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--border2);
+            border-radius: 14px;
+            padding: 1.2rem 1.5rem;
+            animation: fadeInUp 0.4s ease-out;
+        }
+        .card-title {
+            font-size: 0.78rem; font-weight: 600; color: var(--muted);
+            text-transform: uppercase; letter-spacing: 0.1em;
+            margin-bottom: 1rem;
+        }
+        .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+        .meta-item {color: blue;}
+        .meta-label { font-size: 0.75rem; color: var(--muted); margin-bottom: 0.2rem; }
+        .meta-value { font-size: 0.95rem; font-weight: 500; word-break: break-all; }
+
+        .trust-yes { color: var(--secure); }
+        .trust-no  { color: var(--critical); }
+
+        /* Threat List */
+        .threat-list { list-style: none; display: flex; flex-direction: column; gap: 0.6rem; }
+        .threat-item {
+            display: flex; align-items: flex-start; gap: 0.75rem;
+            background: rgba(239,68,68,0.05); border-left: 3px solid var(--critical);
+            border-radius: 0 8px 8px 0; padding: 0.75rem 1rem;
+            font-size: 0.88rem; line-height: 1.5; color: #fca5a5;
+        }
+        .threat-icon { flex-shrink: 0; font-size: 1rem; margin-top: 1px; }
+
+        /* Ollama Clarification */
+        .clarification-box {
+            background: rgba(0,0,0,0.3);
+            border-left: 3px solid var(--accent);
+            border-radius: 0 12px 12px 0;
+            padding: 1.2rem 1.5rem;
+        }
+        .clarification-header {
+            display: flex; align-items: center; gap: 0.5rem;
+            color: var(--accent); font-weight: 600; font-size: 0.88rem;
+            margin-bottom: 0.75rem;
+        }
+        .clarification-text { font-size: 0.9rem; color: #cbd5e1; line-height: 1.7; }
+
+        /* Upload zone (sub-panel for manual upload) */
+        .upload-zone {
+            border: 2px dashed var(--border2);
+            border-radius: 12px; padding: 2rem;
+            text-align: center; cursor: pointer;
+            transition: all 0.25s ease;
+            background: rgba(255,255,255,0.01);
+        }
+        .upload-zone:hover, .upload-zone.drag-over {
+            border-color: var(--accent);
+            background: rgba(59,130,246,0.04);
+            box-shadow: 0 0 20px var(--accent-glow);
+        }
+        .upload-zone input[type=file] { display: none; }
+
+        /* Settings Modal */
+        .modal-overlay {
+            display: none; position: fixed; inset: 0;
+            background: rgba(0,0,0,0.75); backdrop-filter: blur(8px);
+            z-index: 1000; align-items: center; justify-content: center;
+        }
+        .modal-overlay.open { display: flex; }
+        .modal {
+            background: var(--bg2); border: 1px solid var(--border2);
+            border-radius: 20px; padding: 2rem;
+            width: 90%; max-width: 520px;
+            box-shadow: 0 40px 80px rgba(0,0,0,0.6);
+            animation: modalIn 0.3s ease-out;
+        }
+        @keyframes modalIn {
+            from { opacity: 0; transform: scale(0.95) translateY(-10px); }
+            to   { opacity: 1; transform: scale(1) translateY(0); }
+        }
+        .modal-title { font-size: 1.2rem; font-weight: 700; margin-bottom: 1.5rem; }
+        .form-group { margin-bottom: 1rem; }
+        .form-label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 0.35rem; }
+        .form-input {
+            width: 100%; background: var(--surface); border: 1px solid var(--border2);
+            border-radius: 8px; padding: 0.6rem 0.9rem;
+            color: var(--text); font-family: var(--font); font-size: 0.9rem;
+            transition: border-color 0.2s;
+        }
+        .form-input:focus { outline: none; border-color: var(--accent); }
+        .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+        .modal-actions { display: flex; gap: 0.75rem; margin-top: 1.5rem; justify-content: flex-end; }
+
+        /* Spinner */
+        .spinner {
+            width: 18px; height: 18px; border-radius: 50%;
+            border: 2px solid rgba(255,255,255,0.2);
+            border-top-color: var(--accent);
+            animation: spin 0.7s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* Animations */
+        @keyframes fadeInUp {
+            from { opacity: 0; transform: translateY(12px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateX(-10px); }
+            to   { opacity: 1; transform: translateX(0); }
+        }
+
+        /* Responsive */
+        @media (max-width: 700px) {
+            .sidebar { width: 100%; }
+            .detail-panel { display: none; }
+            body { overflow: auto; }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- ── Top Bar ─────────────────────────────────────────────────────────── -->
+    <header class="topbar">
+        <div class="logo">
+            <div class="logo-icon">🛡️</div>
+            <div>
+                <div class="logo-text">FinShield AI</div>
+                <span class="logo-sub">Live Email Monitor</span>
+            </div>
+        </div>
+        <div class="topbar-actions">
+            <div class="status-pill">
+                <div class="connection-dot" id="connDot"></div>
+                <span id="connLabel">Disconnected</span>
+            </div>
+            <button class="btn btn-primary" id="startBtn" onclick="startMonitor()">▶ Start Monitor</button>
+            <button class="btn btn-danger" id="stopBtn" onclick="stopMonitor()" style="display:none">■ Stop</button>
+            <button class="btn btn-ghost" onclick="openSettings()">⚙ Settings</button>
+        </div>
+    </header>
+
+    <!-- ── Main ────────────────────────────────────────────────────────────── -->
+    <div class="main">
+
+        <!-- Left: Inbox List -->
+        <nav class="sidebar">
+            <div class="sidebar-header">
+                <span class="sidebar-title">Inbox</span>
+                <span class="badge-count" id="emailCount">0</span>
+            </div>
+            <div class="inbox-list" id="inboxList">
+                <div class="empty-state" id="emptyState">
+                    <div class="empty-icon">📭</div>
+                    <div class="empty-text">No emails yet.<br>Start the monitor or upload a .eml file.</div>
+                </div>
+            </div>
+        </nav>
+
+        <!-- Right: Detail Panel -->
+        <section class="detail-panel" id="detailPanel">
+            <div class="no-selection" id="noSelection">
+                <div class="no-selection-icon">🔍</div>
+                <p style="color:var(--muted); font-size:0.95rem;">Select an email to see the full threat analysis.</p>
+
+                <!-- Manual upload -->
+                <div style="width:100%;max-width:460px;margin-top:2rem;">
+                    <div class="card">
+                        <div class="card-title">Manual .eml Upload</div>
+                        <div class="upload-zone" id="dropZone" onclick="document.getElementById('fileInput').click()">
+                            <div style="font-size:2rem;margin-bottom:0.5rem">📎</div>
+                            <div style="font-weight:600;margin-bottom:0.3rem" id="uploadFileName">Click or drag to upload a .eml file</div>
+                            <div style="font-size:0.8rem;color:var(--muted)">Analyzed locally — never leaves your machine</div>
+                        </div>
+                        <input type="file" id="fileInput" accept=".eml">
+                        <button class="btn btn-primary" id="uploadBtn" onclick="uploadEml()" style="width:100%;margin-top:1rem;justify-content:center;opacity:0.4;pointer-events:none;">
+                            <div class="spinner" id="uploadSpinner" style="display:none"></div>
+                            Analyze with Local AI
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Email detail (hidden until selected) -->
+            <div id="emailDetail" style="display:none; flex-direction:column; gap:1.5rem;">
+
+                <!-- Banner -->
+                <div class="status-banner" id="detailBanner">
+                    <div class="status-icon" id="detailIcon">🛡️</div>
+                    <div>
+                        <div class="status-badge-large" id="detailBadge">Secure</div>
+                        <div style="margin-top:0.4rem;font-size:0.85rem;color:var(--muted)" id="detailTime"></div>
+                    </div>
+                </div>
+
+                <!-- Meta Info -->
+                <div class="card">
+                    <div class="card-title">Email Details</div>
+                    <div class="meta-grid">
+                        <div class="meta-item">
+                            <div class="meta-label">From</div>
+                            <div class="meta-value" id="detailSender">—</div>
+                        </div>
+                        <div class="meta-item">
+                            <div class="meta-label">Subject</div>
+                            <div class="meta-value" id="detailSubject">—</div>
+                        </div>
+                        <div class="meta-item">
+                            <div class="meta-label">Domain Trust</div>
+                            <div class="meta-value" id="detailTrust">—</div>
+                        </div>
+                        <div class="meta-item">
+                            <div class="meta-label">Scanned</div>
+                            <div class="meta-value" id="detailScanned">—</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Threat Reasons -->
+                <div class="card" id="threatsCard" style="display:none">
+                    <div class="card-title" style="color:#fca5a5">⚠ Detected Threats</div>
+                    <ul class="threat-list" id="threatList"></ul>
+                </div>
+
+                <!-- Ollama Clarification -->
+                <div id="clarCard" style="display:none">
+                    <div class="clarification-box">
+                        <div class="clarification-header">
+                            ⚡ Ollama AI Clarification
+                        </div>
+                        <div class="clarification-text" id="detailClarification"></div>
+                    </div>
+                </div>
+
+            </div>
+        </section>
+    </div>
+
+    <!-- ── Settings Modal ──────────────────────────────────────────────────── -->
+    <div class="modal-overlay" id="settingsModal">
+        <div class="modal">
+            <div class="modal-title">&#9881; Monitor Settings</div>
+
+            <div class="form-group">
+                <label class="form-label">macOS Mail Directory
+                    <span style="color:var(--muted);font-size:0.75rem">(folder containing your .emlx files)</span>
+                </label>
+                <input class="form-input" id="cfgMailDir" placeholder="~/Library/Mail/V10">
+            </div>
+
+            <div class="form-row">
+                <div class="form-group">
+                    <label class="form-label">Poll Interval (seconds)</label>
+                    <input class="form-input" id="cfgInterval" type="number" min="10" placeholder="30">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">Ollama Model</label>
+                    <input class="form-input" id="cfgModel" placeholder="gemma3:4b">
+                </div>
+            </div>
+
+            <div class="modal-actions">
+                <button class="btn btn-ghost" onclick="closeSettings()">Cancel</button>
+                <button class="btn btn-primary" onclick="saveSettings()">Save &amp; Apply</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    // ── State ─────────────────────────────────────────────────────────────────
+    let emails = {};         // uid → result
+    let selectedUid = null;
+    let eventSource = null;
+    let uploadFile = null;
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+    function statusMeta(status) {
+        const s = (status || '').toLowerCase().replace(' ', '-');
+        if (s.includes('secure'))   return { cls: 'secure',     icon: '✅', dotCls: 'dot-secure',     badgeCls: 'badge-secure',     bannerCls: 'banner-secure'     };
+        if (s.includes('critical')) return { cls: 'critical',   icon: '🚨', dotCls: 'dot-critical',   badgeCls: 'badge-critical',   bannerCls: 'banner-critical'   };
+        if (s.includes('phish'))    return { cls: 'phishing',   icon: '⚠️', dotCls: 'dot-phishing',   badgeCls: 'badge-phishing',   bannerCls: 'banner-phishing'   };
+        if (s.includes('sus'))      return { cls: 'suspicious', icon: '🟡', dotCls: 'dot-suspicious', badgeCls: 'badge-suspicious', bannerCls: 'banner-suspicious' };
+        return                             { cls: 'suspicious', icon: '❓', dotCls: 'dot-suspicious', badgeCls: 'badge-suspicious', bannerCls: 'banner-suspicious' };
+    }
+
+    function fmtTime(iso) {
+        if (!iso) return '—';
+        try {
+            const d = new Date(iso);
+            return d.toLocaleString([], { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' });
+        } catch { return iso; }
+    }
+
+    // ── Inbox Rendering ───────────────────────────────────────────────────────
+    function addOrUpdateEmail(result) {
+        if (!result || !result.uid) return;
+        emails[result.uid] = result;
+        renderInbox();
+        document.getElementById('emailCount').textContent = Object.keys(emails).length;
+        document.getElementById('emptyState').style.display = 'none';
+    }
+
+    function renderInbox() {
+        const list = document.getElementById('inboxList');
+        const sorted = Object.values(emails).sort((a, b) => {
+            return new Date(b.received_at || 0) - new Date(a.received_at || 0);
+        });
+
+        // Clear and re-render (for simplicity; for large inboxes, diff algorithm preferred)
+        list.innerHTML = '';
+
+        if (sorted.length === 0) {
+            document.getElementById('emptyState').style.display = 'flex';
+            list.appendChild(document.getElementById('emptyState'));
+            return;
+        }
+
+        sorted.forEach(item => {
+            const m = statusMeta(item.status);
+            const row = document.createElement('div');
+            row.className = `email-row status-${m.cls}${item.uid === selectedUid ? ' selected' : ''}`;
+            row.dataset.uid = item.uid;
+            row.innerHTML = `
+                <div class="email-row-header">
+                    <div style="display:flex;align-items:center;min-width:0">
+                        <span class="threat-dot ${m.dotCls}"></span>
+                        <span class="email-sender">${escHtml(item.sender || 'Unknown')}</span>
+                    </div>
+                    <span class="email-time">${fmtTime(item.received_at)}</span>
+                </div>
+                <div class="email-subject">${escHtml(item.subject || 'No Subject')}</div>
+            `;
+            row.addEventListener('click', () => selectEmail(item.uid));
+            list.appendChild(row);
+        });
+    }
+
+    function escHtml(s) {
+        return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    // ── Detail Panel ──────────────────────────────────────────────────────────
+    function selectEmail(uid) {
+        selectedUid = uid;
+        const result = emails[uid];
+        if (!result) return;
+
+        // Highlight row
+        document.querySelectorAll('.email-row').forEach(r => r.classList.remove('selected'));
+        const row = document.querySelector(`.email-row[data-uid="${uid}"]`);
+        if (row) row.classList.add('selected');
+
+        document.getElementById('noSelection').style.display = 'none';
+        const detail = document.getElementById('emailDetail');
+        detail.style.display = 'flex';
+
+        const m = statusMeta(result.status);
+
+        // Banner
+        const banner = document.getElementById('detailBanner');
+        banner.className = `status-banner ${m.bannerCls}`;
+        document.getElementById('detailIcon').textContent = m.icon;
+        const badge = document.getElementById('detailBadge');
+        badge.textContent = result.status;
+        badge.className = `status-badge-large ${m.badgeCls}`;
+        document.getElementById('detailTime').textContent = `Received: ${fmtTime(result.received_at)}`;
+
+        // Meta
+        document.getElementById('detailSender').textContent   = result.sender  || 'Unknown';
+        document.getElementById('detailSubject').textContent  = result.subject || 'No Subject';
+        document.getElementById('detailScanned').textContent  = fmtTime(result.scanned_at);
+        const trustEl = document.getElementById('detailTrust');
+        if (result.domain_trusted) {
+            trustEl.innerHTML = '<span class="trust-yes">✅ Trusted (Whitelist / AI verified)</span>';
+        } else {
+            trustEl.innerHTML = '<span class="trust-no">❌ Untrusted</span>';
+        }
+
+        // Threats
+        const threatsCard = document.getElementById('threatsCard');
+        const tList = document.getElementById('threatList');
+        tList.innerHTML = '';
+        if (result.threat_reasons && result.threat_reasons.length > 0) {
+            threatsCard.style.display = 'block';
+            result.threat_reasons.forEach(r => {
+                const li = document.createElement('li');
+                li.className = 'threat-item';
+                li.innerHTML = `<span class="threat-icon">⚠</span><span>${escHtml(r)}</span>`;
+                tList.appendChild(li);
+            });
+        } else {
+            threatsCard.style.display = 'none';
+        }
+
+        // Clarification
+        const clarCard = document.getElementById('clarCard');
+        const clarText = document.getElementById('detailClarification');
+        if (result.clarification) {
+            clarCard.style.display = 'block';
+            clarText.innerHTML = escHtml(result.clarification).replace(/\n/g, '<br>');
+        } else {
+            clarCard.style.display = 'none';
+        }
+    }
+
+    // ── Monitor Control ───────────────────────────────────────────────────────
+    async function startMonitor() {
+        try {
+            const r = await fetch('/api/monitor/start', { method: 'POST' });
+            const d = await r.json();
+            if (!r.ok) { alert(d.error || 'Failed to start.'); return; }
+            connectSSE();
+            updateStatusBar();
+        } catch (e) { alert('Could not connect: ' + e.message); }
+    }
+
+    async function stopMonitor() {
+        await fetch('/api/monitor/stop', { method: 'POST' });
+        if (eventSource) { eventSource.close(); eventSource = null; }
+        updateStatusBar();
+    }
+
+    function connectSSE() {
+        if (eventSource) eventSource.close();
+        eventSource = new EventSource('/api/stream');
+
+        eventSource.addEventListener('connected', () => {
+            console.log('SSE connected');
+        });
+
+        eventSource.addEventListener('email_scanned', (e) => {
+            try {
+                const result = JSON.parse(e.data);
+                addOrUpdateEmail(result);
+            } catch {}
+        });
+
+        eventSource.onerror = () => {
+            updateStatusUI({ connected: false });
+            setTimeout(connectSSE, 5000);
+        };
+    }
+
+    async function updateStatusBar() {
+        try {
+            const r = await fetch('/api/status');
+            const d = await r.json();
+            updateStatusUI(d);
+        } catch {}
+    }
+
+    function updateStatusUI(d) {
+        const dot = document.getElementById('connDot');
+        const label = document.getElementById('connLabel');
+        const startBtn = document.getElementById('startBtn');
+        const stopBtn = document.getElementById('stopBtn');
+
+        if (d.connected) {
+            dot.className = 'connection-dot connected';
+            label.textContent = `Connected · ${d.email || d.email_address || ''}`;
+            startBtn.style.display = 'none';
+            stopBtn.style.display = '';
+        } else if (d.running) {
+            dot.className = 'connection-dot';
+            label.textContent = 'Connecting…';
+            startBtn.style.display = 'none';
+            stopBtn.style.display = '';
+        } else {
+            dot.className = 'connection-dot' + (d.last_error ? ' error' : '');
+            label.textContent = d.credentials_set ? 'Disconnected' : 'Not configured';
+            startBtn.style.display = '';
+            stopBtn.style.display = 'none';
+        }
+    }
+
+    // ── Settings Modal ────────────────────────────────────────────────────────
+    async function openSettings() {
+        const r = await fetch('/api/settings');
+        const d = await r.json();
+        document.getElementById('cfgMailDir').value  = d.mail_dir || '~/Library/Mail/V10';
+        document.getElementById('cfgInterval').value = d.poll_interval || 30;
+        document.getElementById('cfgModel').value    = d.ollama_model || 'gemma3:4b';
+        document.getElementById('settingsModal').classList.add('open');
+    }
+
+    function closeSettings() {
+        document.getElementById('settingsModal').classList.remove('open');
+    }
+
+    async function saveSettings() {
+        const payload = {
+            mail_dir:      document.getElementById('cfgMailDir').value,
+            poll_interval: parseInt(document.getElementById('cfgInterval').value),
+            ollama_model:  document.getElementById('cfgModel').value,
+        };
+
+        const r = await fetch('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const d = await r.json();
+        if (d.ok) {
+            closeSettings();
+            updateStatusBar();
+        } else {
+            alert('Save failed: ' + (d.error || 'Unknown error'));
+        }
+    }
+
+    // ── Manual Upload ─────────────────────────────────────────────────────────
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const uploadBtn = document.getElementById('uploadBtn');
+
+    ['dragenter','dragover','dragleave','drop'].forEach(ev =>
+        dropZone.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); })
+    );
+    dropZone.addEventListener('dragenter', () => dropZone.classList.add('drag-over'));
+    dropZone.addEventListener('dragover',  () => dropZone.classList.add('drag-over'));
+    ['dragleave','drop'].forEach(ev =>
+        dropZone.addEventListener(ev, () => dropZone.classList.remove('drag-over'))
+    );
+    dropZone.addEventListener('drop', e => {
+        const f = e.dataTransfer?.files?.[0];
+        if (f) setUploadFile(f);
+    });
+    fileInput.addEventListener('change', e => {
+        if (e.target.files[0]) setUploadFile(e.target.files[0]);
+    });
+
+    function setUploadFile(f) {
+        if (!f.name.endsWith('.eml')) { alert('Only .eml files supported.'); return; }
+        uploadFile = f;
+        document.getElementById('uploadFileName').textContent = f.name;
+        uploadBtn.style.opacity = '1';
+        uploadBtn.style.pointerEvents = 'auto';
+    }
+
+    async function uploadEml() {
+        if (!uploadFile) return;
+        const spinner = document.getElementById('uploadSpinner');
+        spinner.style.display = 'block';
+        uploadBtn.disabled = true;
+
+        const fd = new FormData();
+        fd.append('file', uploadFile);
+
+        try {
+            const r = await fetch('/api/analyze', { method: 'POST', body: fd });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || 'Analysis failed');
+            addOrUpdateEmail(d);
+            selectEmail(d.uid);
+        } catch (e) {
+            alert('Upload Error: ' + e.message);
+        } finally {
+            spinner.style.display = 'none';
+            uploadBtn.disabled = false;
+        }
+    }
+
+    // Close modal on overlay click
+    document.getElementById('settingsModal').addEventListener('click', e => {
+        if (e.target === e.currentTarget) closeSettings();
+    });
+
+    // ── Init ──────────────────────────────────────────────────────────────────
+    async function init() {
+        // Load existing inbox from cache (e.g., page refresh)
+        try {
+            const r = await fetch('/api/inbox');
+            const list = await r.json();
+            list.forEach(addOrUpdateEmail);
+        } catch {}
+
+        // Update connection status and auto-connect SSE
+        // (monitor starts automatically with the server)
+        try {
+            const r = await fetch('/api/status');
+            const d = await r.json();
+            updateStatusUI(d);
+            // Auto-connect SSE since monitor starts on server launch
+            connectSSE();
+        } catch {}
+
+        // Poll status every 10 seconds
+        setInterval(updateStatusBar, 10000);
+    }
+
+    init();
+    </script>
+
+</body>
+</html>
